@@ -1,36 +1,74 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# CRD Account Awareness Layer (Phase 1) — Integration Notes
 
-## Getting Started
+Drop-in files for the existing Crypto Risk Desk Next.js 14 repo. Read-only.
+No order placement exists anywhere in this code, by design.
 
-First, run the development server:
+## Files → where they go
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+```
+app/lib/krakenFuturesAuth.ts      → app/lib/
+app/lib/ruleEngine.ts             → app/lib/
+app/api/account/route.ts          → app/api/account/
+app/components/PositionsPanel.tsx → app/components/
+app/components/DisciplineStrip.tsx→ app/components/
+tests/ruleEngine.test.ts          → tests/ (run: npx tsx tests/ruleEngine.test.ts)
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+No new dependencies. Auth uses Node's crypto; components use Tailwind classes
+consistent with a dark dashboard.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Setup (Step 2 of the build sequence)
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+1. Kraken Futures → Settings → API → Create Key → **Read Only**. Not Full Access.
+2. Vercel → Project → Settings → Environment Variables:
+   - `KRAKEN_FUTURES_API_KEY`
+   - `KRAKEN_FUTURES_API_SECRET`
+   No `NEXT_PUBLIC_` prefix. Ever.
+3. Add to the dashboard page, directly below the risk banner:
 
-## Learn More
+```tsx
+import DisciplineStrip from "@/app/components/DisciplineStrip";
+import PositionsPanel from "@/app/components/PositionsPanel";
 
-To learn more about Next.js, take a look at the following resources:
+<DisciplineStrip />
+<PositionsPanel />
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+4. **Verify the permission boundary** (spec §10 step 2): with the key live,
+   attempt a manual `sendorder` call with it via curl. It must be rejected.
+   Confirm the boundary exists before trusting it.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## What to verify against the live account
 
-## Deploy on Vercel
+- Field-name assumptions worth eyeballing on first run: `/accounts` shape
+  differs between multi-collateral ("flex") and single-collateral wallets.
+  `extractEquity()` handles both paths defensively; check the equity figure
+  on screen against the Kraken UI on day one.
+- Stop detection matches `orderType` ∈ {stp, stop, trailing_stop} on the
+  reduce side. If you use take-profit-only exits, those deliberately do NOT
+  count as stops.
+- Linear (PF_) contracts assumed for PnL/risk maths. PI_ inverse contracts
+  would need a contract-value adjustment — flagged, not built.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Tunables
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+All in one place — `RULES` in `app/lib/ruleEngine.ts`:
+
+```ts
+MAX_RISK_PCT: 5.0
+DAILY_TRADE_LIMIT: 2
+REVENGE_WINDOW_HOURS: 6
+DAY_BOUNDARY: "UTC"
+```
+
+The three open decisions from spec §11 live here. Change the constant, the
+engine follows. The fixture tests pin current behaviour — rerun after tuning.
+
+## Known limits (honest list)
+
+- `/fills` returns recent fills (~last 100). A hyperactive day far beyond
+  that would undercount; at a 2-trade limit this is theoretical.
+- Realised PnL is reconstructed from fills (average-cost, excludes fees and
+  funding). Good enough for rule detection; not an accounting system.
+- The 30s poll runs while the dashboard is open. Closed laptop = no
+  monitoring. Push notifications are a V2 candidate, deliberately.
